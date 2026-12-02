@@ -117,7 +117,12 @@ window.setActiveUnit = function(unit) {
   localStorage.setItem(UNIT_STORAGE_KEY, unit);
   document.getElementById('unit-btn-11')?.classList.toggle('active', unit === 'Unit 11');
   document.getElementById('unit-btn-12')?.classList.toggle('active', unit === 'Unit 12');
-  applyFilters();
+  if (activeMonth !== 'ALL' && !unitRecords().some(r => r.monthKey === activeMonth)) {
+    activeMonth = 'ALL';
+  }
+  renderSidebarMonths();
+  applyFilter();
+  updateStats();
 };
 
 function initUnitToggle() {
@@ -141,45 +146,55 @@ function esc(s) { return s ? String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'
 function generateRecords() {
   const records = [];
   const monthList = buildMonthList(); // dynamic — includes today's month
-  let sr = 1;
-  monthList.forEach(({ yr, mo }) => {
-    const rng = seedRng(yr * 1000 + mo * 37);
-    // Day: 3-25 seeded so each month has a distinct, stable date
-    const dayOfMonth = 3 + Math.floor(rng() * 22); // 3-24
-    const checkDate = new Date(yr, mo-1, dayOfMonth);
-    const today = new Date();
-    if (checkDate > today) return;
-    const mm = String(mo).padStart(2,'0');
-    const dd = String(dayOfMonth).padStart(2,'0');
-    const dateStr = `${yr}-${mm}-${dd}`;
-    const closeD = new Date(yr, mo-1, dayOfMonth + 10 + Math.floor(rng()*8));
-    const cyr = closeD.getFullYear();
-    const cmm = String(closeD.getMonth()+1).padStart(2,'0');
-    const cdd = String(closeD.getDate()).padStart(2,'0');
-    const closingDate = `${cyr}-${cmm}-${cdd}`;
-    records.push({
-      id: `CAPA-${dateStr}`,
-      srNo: sr++,
-      date: dateStr,
-      displayDate: `${dd}/${mm}/${yr}`,
-      closingDate,
-      closingDateDisplay: `${cdd}/${cmm}/${cyr}`,
-      monthKey: monthKey(yr, mo),
-      monthDisplay: monthDisplay(yr, mo),
-      monthLabel: monthLabel(yr, mo),
-      area: AREAS[Math.floor(rng()*AREAS.length)],
-      productName: PRODUCTS[Math.floor(rng()*PRODUCTS.length)],
-      batchLotNo: `BT-${yr.toString().slice(2)}${mm}${Math.floor(1000+rng()*9000)}`,
-      nonConformity: NC_REASONS[Math.floor(rng()*NC_REASONS.length)],
-      immediateAction: IMMEDIATE_ACTIONS[Math.floor(rng()*IMMEDIATE_ACTIONS.length)],
-      rootCause: ROOT_CAUSES[Math.floor(rng()*ROOT_CAUSES.length)],
-      preventiveAction: PREVENTIVE_ACTIONS[Math.floor(rng()*PREVENTIVE_ACTIONS.length)],
-      responsiblePerson: RESPONSIBLE[Math.floor(rng()*RESPONSIBLE.length)],
-      verification: VERIFICATIONS[Math.floor(rng()*VERIFICATIONS.length)],
-      isGenerated: true
+  const today = new Date();
+
+  const units = [
+    { unit: 'Unit 11', seedOffset: 0, idSuffix: '' },
+    { unit: 'Unit 12', seedOffset: 99991, idSuffix: '-U12' }
+  ];
+
+  units.forEach(({ unit, seedOffset, idSuffix }) => {
+    let sr = 1;
+    monthList.forEach(({ yr, mo }) => {
+      const rng = seedRng(yr * 1000 + mo * 37 + seedOffset);
+      // Day: 3-24 seeded so each month has a distinct, stable date
+      const dayOfMonth = 3 + Math.floor(rng() * 22);
+      const checkDate = new Date(yr, mo - 1, dayOfMonth);
+      if (checkDate > today) return;
+      const mm = String(mo).padStart(2, '0');
+      const dd = String(dayOfMonth).padStart(2, '0');
+      const dateStr = `${yr}-${mm}-${dd}`;
+      const closeD = new Date(yr, mo - 1, dayOfMonth + 10 + Math.floor(rng() * 8));
+      const cyr = closeD.getFullYear();
+      const cmm = String(closeD.getMonth() + 1).padStart(2, '0');
+      const cdd = String(closeD.getDate()).padStart(2, '0');
+      const closingDate = `${cyr}-${cmm}-${cdd}`;
+      records.push({
+        id: `CAPA-${dateStr}${idSuffix}`,
+        unit,
+        srNo: sr++,
+        date: dateStr,
+        displayDate: `${dd}/${mm}/${yr}`,
+        closingDate,
+        closingDateDisplay: `${cdd}/${cmm}/${cyr}`,
+        monthKey: monthKey(yr, mo),
+        monthDisplay: monthDisplay(yr, mo),
+        monthLabel: monthLabel(yr, mo),
+        area: AREAS[Math.floor(rng() * AREAS.length)],
+        productName: PRODUCTS[Math.floor(rng() * PRODUCTS.length)],
+        batchLotNo: `BT-${yr.toString().slice(2)}${mm}${Math.floor(1000 + rng() * 9000)}`,
+        nonConformity: NC_REASONS[Math.floor(rng() * NC_REASONS.length)],
+        immediateAction: IMMEDIATE_ACTIONS[Math.floor(rng() * IMMEDIATE_ACTIONS.length)],
+        rootCause: ROOT_CAUSES[Math.floor(rng() * ROOT_CAUSES.length)],
+        preventiveAction: PREVENTIVE_ACTIONS[Math.floor(rng() * PREVENTIVE_ACTIONS.length)],
+        responsiblePerson: RESPONSIBLE[Math.floor(rng() * RESPONSIBLE.length)],
+        verification: VERIFICATIONS[Math.floor(rng() * VERIFICATIONS.length)],
+        isGenerated: true
+      });
     });
   });
-  return records;
+
+  return records.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 // ── INIT ──────────────────────────────────────────────────────────────────────
@@ -278,9 +293,9 @@ function renderTable() {
     tbody.innerHTML = `<tr><td colspan="11" class="empty-row">No CAPA records found. <a href="javascript:void(0)" onclick="openAddModal()" style="color:var(--brand-primary);font-weight:700;">+ Add New</a></td></tr>`;
     return;
   }
-  tbody.innerHTML = filteredRecords.map(r => `
+  tbody.innerHTML = filteredRecords.map((r, idx) => `
     <tr>
-      <td style="text-align:center;font-weight:700;color:#94A3B8;font-size:13px;">${r.srNo}</td>
+      <td style="text-align:center;font-weight:700;color:#94A3B8;font-size:13px;">${idx + 1}</td>
       <td style="white-space:nowrap;font-weight:600;">${esc(r.displayDate)}</td>
       <td><span class="area-badge">${esc(r.area)}</span></td>
       <td>
@@ -401,8 +416,9 @@ window.saveEntry = async function() {
   const [cyr,cmm,cdd] = cDate.split('-');
   const id = editingId || `CAPA-${dateVal}-${Date.now()}`;
 
+  const existingRec = editingId ? allRecords.find(r => r.id === editingId) : null;
   const record = {
-    id, srNo: 0, date: dateVal,
+    id, unit: existingRec?.unit || activeUnit, srNo: 0, date: dateVal,
     displayDate: `${dd}/${mo}/${yr}`,
     closingDate: cDate,
     closingDateDisplay: `${cdd}/${cmm}/${cyr}`,
@@ -442,8 +458,8 @@ window.exportExcel = function() {
   if (!rows.length) { alert('No records to export'); return; }
   const headers = ['Sr.No','Date','Area / Process','Product','Batch No','Non-Conformity',
     'Immediate Action','Root Cause','Preventive Action','Responsible Person','Verification','Closing Date'];
-  const data = [headers, ...rows.map(r => [
-    r.srNo, r.displayDate, r.area, r.productName, r.batchLotNo,
+  const data = [headers, ...rows.map((r, i) => [
+    i + 1, r.displayDate, r.area, r.productName, r.batchLotNo,
     r.nonConformity, r.immediateAction, r.rootCause, r.preventiveAction,
     r.responsiblePerson, r.verification, r.closingDateDisplay
   ])];
@@ -476,7 +492,7 @@ window.printRegister = window.printPage = function() {
   }
 
   const rowsHtml = data.map((r, i) => `<tr style="height:${rowH}mm;${i % 2 === 1 ? 'background:#f8fafc' : ''}">
-    <td style="text-align:center;font-weight:700;color:#64748b">${r.srNo || i + 1}</td>
+    <td style="text-align:center;font-weight:700;color:#64748b">${i + 1}</td>
     <td style="white-space:nowrap">${esc(r.displayDate || r.date)}</td>
     <td style="font-weight:700;color:#334155">${esc(r.area)}</td>
     <td><b>${esc(r.productName)}</b><br><span style="font-size:6.5pt;color:#64748b">${esc(r.batchLotNo)}</span></td>
@@ -491,7 +507,7 @@ window.printRegister = window.printPage = function() {
   const total = data.length;
   const closed = data.filter(r => (r.verification || '').toLowerCase().includes('clos') || (r.verification || '').toLowerCase().includes('complet')).length;
   const monthLbl = (typeof activeMonth !== 'undefined' && activeMonth !== 'ALL')
-    ? (allRecords.find(r => r.monthKey === activeMonth)?.monthDisplay || activeMonth)
+    ? (unitRecords().find(r => r.monthKey === activeMonth)?.monthDisplay || activeMonth)
     : 'All Months';
 
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"/>
